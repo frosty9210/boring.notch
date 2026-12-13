@@ -100,7 +100,16 @@ struct ContentView: View {
                         : cornerRadiusInsets.closed.bottom
                     )
                     .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-                    .background(.black)
+                    .background {
+                        ZStack {
+                            Color.black
+                            if Defaults[.albumArtBackground] && vm.notchState == .open
+                                && coordinator.currentView == .home && !musicManager.isPlayerIdle {
+                                AlbumAmbientBackground()
+                                    .transition(.opacity.animation(.easeInOut(duration: 0.6)))
+                            }
+                        }
+                    }
                     .clipShape(currentNotchShape)
                     .overlay(alignment: .top) {
                         Rectangle()

@@ -646,6 +646,9 @@ struct Media: View {
             
             Section {
                 MusicSlotConfigurationView()
+                Defaults.Toggle(key: .albumArtBackground) {
+                    Text("Album-colored notch background")
+                }
                 Defaults.Toggle(key: .enableLyrics) {
                     HStack {
                         Text("Show synced lyrics panel")

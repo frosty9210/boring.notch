@@ -680,3 +680,77 @@ struct CustomSlider: View {
         }
     }
 }
+
+// MARK: - Album-art ambient background (Apple Music style)
+
+/// A slowly drifting mesh gradient built from a 3×3 colour sample of the current album art.
+struct AlbumAmbientBackground: View {
+    @ObservedObject var musicManager = MusicManager.shared
+    @State private var colors: [Color] = Array(repeating: .black, count: 9)
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            MeshGradient(
+                width: 3, height: 3,
+                points: Self.points(at: t),
+                colors: colors,
+                smoothsColors: true
+            )
+        }
+        // Soft vignette keeps the white text readable, like Apple Music
+        .overlay(
+            LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.45)],
+                           startPoint: .top, endPoint: .bottom)
+        )
+        .onAppear { colors = Self.palette(from: musicManager.albumArt) }
+        .onChange(of: musicManager.albumArt) { _, art in
+            let next = Self.palette(from: art)
+            withAnimation(.easeInOut(duration: 1.2)) { colors = next }
+        }
+    }
+
+    /// Interior and edge points wander gently so the colours flow.
+    private static func points(at t: TimeInterval) -> [SIMD2<Float>] {
+        func w(_ speed: Double, _ phase: Double, _ amp: Float) -> Float {
+            Float(sin(t * speed + phase)) * amp
+        }
+        return [
+            [0, 0], [0.5 + w(0.21, 0, 0.12), 0], [1, 0],
+            [0, 0.5 + w(0.17, 1, 0.15)],
+            [0.5 + w(0.23, 2, 0.18), 0.5 + w(0.19, 3, 0.18)],
+            [1, 0.5 + w(0.15, 4, 0.15)],
+            [0, 1], [0.5 + w(0.18, 5, 0.12), 1], [1, 1],
+        ]
+    }
+
+    /// Downsample the artwork to 3×3 and tune each colour: a bit richer, never too bright.
+    static func palette(from image: NSImage) -> [Color] {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return Array(repeating: .black, count: 9)
+        }
+        var pixels = [UInt8](repeating: 0, count: 3 * 3 * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: &pixels, width: 3, height: 3, bitsPerComponent: 8, bytesPerRow: 12,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return Array(repeating: .black, count: 9)
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 3, height: 3))
+        // CGContext rows start at the bottom; flip so row 0 is the top of the cover
+        var result: [Color] = []
+        for row in (0..<3).reversed() {
+            for col in 0..<3 {
+                let i = (row * 3 + col) * 4
+                let ns = NSColor(srgbRed: CGFloat(pixels[i]) / 255, green: CGFloat(pixels[i + 1]) / 255,
+                                 blue: CGFloat(pixels[i + 2]) / 255, alpha: 1)
+                var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                ns.usingColorSpace(.sRGB)?.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+                let tuned = NSColor(hue: h, saturation: min(s * 1.25, 0.9),
+                                    brightness: min(max(b * 0.75, 0.07), 0.55), alpha: 1)
+                result.append(Color(nsColor: tuned))
+            }
+        }
+        return result
+    }
+}

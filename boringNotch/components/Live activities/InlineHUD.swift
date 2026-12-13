@@ -163,6 +163,12 @@ final class PillHUDModel: ObservableObject {
     @Published var value: CGFloat = 0
     @Published var visible: Bool = false
     @Published var outputDeviceName: String = ""
+    /// Increments on every key press so the view can play a squish/bounce
+    @Published var bump: Int = 0
+    /// +1 when the level went up, -1 when it went down
+    @Published var direction: CGFloat = 1
+    /// True when the key was pressed but the level is already at 0% / 100%
+    @Published var atLimit: Bool = false
 }
 
 @MainActor
@@ -184,6 +190,13 @@ final class PillHUDController {
         if type == .volume { model.outputDeviceName = Self.currentOutputDeviceName() }
         let clamped = min(max(value, 0), 1)
 
+        let old = model.value
+        if clamped > old + 0.0001 { model.direction = 1 }
+        else if clamped < old - 0.0001 { model.direction = -1 }
+        else if clamped >= 0.999 { model.direction = 1 }
+        else if clamped <= 0.001 { model.direction = -1 }
+        model.atLimit = model.visible && model.type == type && abs(clamped - old) < 0.0001 && (clamped >= 0.999 || clamped <= 0.001)
+
         if !model.visible || model.type != type {
             // Snap the fill to the new value while hidden, then let the view spring in
             var t = Transaction(); t.disablesAnimations = true
@@ -194,6 +207,7 @@ final class PillHUDController {
             model.visible = true
         } else {
             model.value = clamped
+            model.bump += 1
         }
 
         hideTask?.cancel()
@@ -283,13 +297,15 @@ struct PillHUDView: View {
             Rectangle()
                 .fill(Color.white.opacity(0.9))
                 .frame(height: fillHeight)
-                .animation(.spring(response: 0.3, dampingFraction: 0.9), value: model.value)
+                // a touch of overshoot so the fill feels springy
+                .animation(.spring(response: 0.34, dampingFraction: 0.66), value: model.value)
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(iconOnFill ? Color.black : Color.white)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(.symbolEffect(.replace.downUp))
+                .symbolEffect(.bounce, options: .speed(1.4), value: model.bump)
                 .animation(.smooth(duration: 0.2), value: iconOnFill)
-                .animation(.smooth(duration: 0.25), value: icon)
+                .animation(.spring(response: 0.3, dampingFraction: 0.6), value: icon)
                 .frame(height: 22)
                 .padding(.bottom, 16)
         }
@@ -297,16 +313,46 @@ struct PillHUDView: View {
         .clipShape(Capsule(style: .continuous))
         .background(PillGlassBackground())
         .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-        .scaleEffect(model.visible ? 1 : 0.88, anchor: .trailing)
-        .blur(radius: model.visible ? 0 : 6)
+        // Squish on every press; rubber-band stretch when pushing past 0% / 100%
+        .keyframeAnimator(initialValue: Squish(), trigger: model.bump) { content, v in
+            content.scaleEffect(x: v.sx, y: v.sy, anchor: model.direction > 0 ? .bottom : .top)
+        } keyframes: { _ in
+            if model.atLimit {
+                KeyframeTrack(\.sy) {
+                    SpringKeyframe(1.10, duration: 0.12, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.55, spring: .bouncy(duration: 0.5, extraBounce: 0.25))
+                }
+                KeyframeTrack(\.sx) {
+                    SpringKeyframe(0.90, duration: 0.12, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.55, spring: .bouncy(duration: 0.5, extraBounce: 0.25))
+                }
+            } else {
+                KeyframeTrack(\.sy) {
+                    SpringKeyframe(1.035, duration: 0.09, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.4, spring: .bouncy(duration: 0.4, extraBounce: 0.15))
+                }
+                KeyframeTrack(\.sx) {
+                    SpringKeyframe(0.96, duration: 0.09, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.4, spring: .bouncy(duration: 0.4, extraBounce: 0.15))
+                }
+            }
+        }
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+        // Entrance: pops out of the edge like a bubble; exit: shrinks back in
+        .scaleEffect(x: model.visible ? 1 : 0.55, y: model.visible ? 1 : 0.35, anchor: .center)
+        .blur(radius: model.visible ? 0 : 8)
         .opacity(model.visible ? 1 : 0)
-        .offset(x: model.visible ? 0 : 14)
+        .offset(x: model.visible ? 0 : 34)
         .animation(model.visible
-                   ? .spring(response: 0.42, dampingFraction: 0.78)
-                   : .smooth(duration: 0.32), value: model.visible)
+                   ? .spring(response: 0.5, dampingFraction: 0.58)
+                   : .spring(response: 0.38, dampingFraction: 0.9), value: model.visible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+struct Squish {
+    var sx: CGFloat = 1
+    var sy: CGFloat = 1
 }
 
 /// Liquid Glass on macOS 26+, frosted material on older systems.
