@@ -176,6 +176,14 @@ final class MediaKeyInterceptor {
             }
             return nil
         case .brightnessUp:
+            // Option (+ Shift for fine steps) + brightness key -> keyboard backlight
+            if optionDown && !commandDown {
+                let delta: Float = (brightnessStep / stepDivisor)
+                Task { @MainActor in
+                    KeyboardBacklightManager.shared.setRelative(delta: delta)
+                }
+                return nil
+            }
             if optionDown && !shiftDown {
                if optionDown && !shiftDown {
                     switch optionAction {
@@ -219,6 +227,14 @@ final class MediaKeyInterceptor {
         return nil
 
         case .brightnessDown:
+            // Option (+ Shift for fine steps) + brightness key -> keyboard backlight
+            if optionDown && !commandDown {
+                let delta: Float = -(brightnessStep / stepDivisor)
+                Task { @MainActor in
+                    KeyboardBacklightManager.shared.setRelative(delta: delta)
+                }
+                return nil
+            }
             if optionDown && !shiftDown {
                if optionDown && !shiftDown {
                     switch optionAction {
