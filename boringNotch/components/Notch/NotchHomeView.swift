@@ -83,7 +83,9 @@ struct LyricsPanelView: View {
         Text(text)
             .font(.system(size: 17, weight: .bold))
             .foregroundColor(.gray)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .padding(.leading, 12)
     }
 
     private func syncedList(activeIndex: Int) -> some View {
