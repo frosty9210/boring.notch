@@ -33,10 +33,12 @@ struct MusicPlayerView: View {
 
 struct LyricsPanelView: View {
     @ObservedObject var musicManager = MusicManager.shared
+    static let lyricLeadSeconds: Double = 0.5
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.2)) { timeline in
-            let elapsed = currentElapsed(at: timeline.date)
+        TimelineView(.animation(minimumInterval: 0.05)) { timeline in
+            // Lead the playback clock slightly so lines switch on the beat, not after it
+            let elapsed = currentElapsed(at: timeline.date) + Self.lyricLeadSeconds
             content(elapsed: elapsed)
         }
         .mask(
@@ -103,7 +105,7 @@ struct LyricsPanelView: View {
                     }
                 }
                 .padding(.vertical, 60)
-                .animation(.easeInOut(duration: 0.3), value: activeIndex)
+                .animation(.easeOut(duration: 0.2), value: activeIndex)
             }
             .onAppear { proxy.scrollTo(activeIndex, anchor: UnitPoint(x: 0, y: 0.35)) }
             .onChange(of: activeIndex) { _, newIndex in
