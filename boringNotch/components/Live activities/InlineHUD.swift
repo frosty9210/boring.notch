@@ -197,7 +197,7 @@ final class PillHUDController {
         else if clamped <= 0.001 { model.direction = -1 }
         model.atLimit = model.visible && model.type == type && abs(clamped - old) < 0.0001 && (clamped >= 0.999 || clamped <= 0.001)
 
-        if !model.visible || model.type != type {
+        if !model.visible {
             // Snap the fill to the new value while hidden, then let the view spring in
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) {
@@ -205,6 +205,13 @@ final class PillHUDController {
                 model.value = clamped
             }
             model.visible = true
+        } else if model.type != type {
+            // Switching between volume / brightness / keyboard: crossfade the inside
+            withAnimation(.smooth(duration: 0.35)) {
+                model.type = type
+                model.value = clamped
+            }
+            model.bump += 1
         } else {
             model.value = clamped
             model.bump += 1
@@ -294,6 +301,7 @@ struct PillHUDView: View {
 
         ZStack(alignment: .bottom) {
             Rectangle().fill(Color.black.opacity(0.18))
+            ZStack(alignment: .bottom) {
             Rectangle()
                 .fill(Color.white.opacity(0.9))
                 .frame(height: fillHeight)
@@ -308,6 +316,12 @@ struct PillHUDView: View {
                 .animation(.spring(response: 0.3, dampingFraction: 0.6), value: icon)
                 .frame(height: 22)
                 .padding(.bottom, 16)
+            }
+            .frame(width: size.width, height: size.height, alignment: .bottom)
+            .id(model.type)
+            .transition(.asymmetric(
+                insertion: .opacity.combined(with: .scale(scale: 0.92)).combined(with: .blurReplace),
+                removal: .opacity.combined(with: .blurReplace)))
         }
         .frame(width: size.width, height: size.height)
         .clipShape(Capsule(style: .continuous))

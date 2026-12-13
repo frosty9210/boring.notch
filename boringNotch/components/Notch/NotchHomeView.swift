@@ -165,20 +165,22 @@ struct AlbumArtView: View {
         .drawingGroup(opaque: false)
     }
 
+    /// Soft glow made from a blurred copy of the cover, so it carries the artwork's own colours.
     private func glowOverlay(cornerRadius: CGFloat) -> some View {
-        Group {
-            if Defaults[.lightingEffect] {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color(nsColor: musicManager.avgColor).opacity(musicManager.isPlaying ? 0.25 : 0.0))
-                    .blur(radius: 24)
-                    .scaleEffect(1.06)
-                    .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.25), value: musicManager.isPlaying)
-            } else {
-                EmptyView()
-            }
-        }
-            }
+        Image(nsImage: musicManager.albumArt)
+            .resizable()
+            .scaledToFill()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .saturation(1.3)
+            .blur(radius: 16)
+            .scaleEffect(1.08)
+            .opacity(musicManager.isPlaying ? 0.55 : 0.2)
+            .id(musicManager.albumArt)
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.6), value: musicManager.isPlaying)
+            .animation(.easeInOut(duration: 0.8), value: musicManager.albumArt)
+            .allowsHitTesting(false)
+    }
 
     private var albumArtBackground: some View {
         Image(nsImage: musicManager.albumArt)
