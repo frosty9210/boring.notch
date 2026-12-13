@@ -691,12 +691,17 @@ struct AlbumAmbientBackground: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            MeshGradient(
-                width: 3, height: 3,
-                points: Self.points(at: t),
-                colors: colors,
-                smoothsColors: true
-            )
+            if #available(macOS 15.0, *) {
+                MeshGradient(
+                    width: 3, height: 3,
+                    points: Self.points(at: t),
+                    colors: colors,
+                    smoothsColors: true
+                )
+            } else {
+                LinearGradient(colors: [colors[0], colors[4], colors[8]],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
         }
         // Soft vignette keeps the white text readable, like Apple Music
         .overlay(

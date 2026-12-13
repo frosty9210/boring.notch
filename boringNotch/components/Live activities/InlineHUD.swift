@@ -317,24 +317,17 @@ struct PillHUDView: View {
         .keyframeAnimator(initialValue: Squish(), trigger: model.bump) { content, v in
             content.scaleEffect(x: v.sx, y: v.sy, anchor: model.direction > 0 ? .bottom : .top)
         } keyframes: { _ in
-            if model.atLimit {
-                KeyframeTrack(\.sy) {
-                    SpringKeyframe(1.10, duration: 0.12, spring: .snappy)
-                    SpringKeyframe(1.0, duration: 0.55, spring: .bouncy(duration: 0.5, extraBounce: 0.25))
-                }
-                KeyframeTrack(\.sx) {
-                    SpringKeyframe(0.90, duration: 0.12, spring: .snappy)
-                    SpringKeyframe(1.0, duration: 0.55, spring: .bouncy(duration: 0.5, extraBounce: 0.25))
-                }
-            } else {
-                KeyframeTrack(\.sy) {
-                    SpringKeyframe(1.035, duration: 0.09, spring: .snappy)
-                    SpringKeyframe(1.0, duration: 0.4, spring: .bouncy(duration: 0.4, extraBounce: 0.15))
-                }
-                KeyframeTrack(\.sx) {
-                    SpringKeyframe(0.96, duration: 0.09, spring: .snappy)
-                    SpringKeyframe(1.0, duration: 0.4, spring: .bouncy(duration: 0.4, extraBounce: 0.15))
-                }
+            let limit = model.atLimit
+            let stretchY: CGFloat = limit ? 1.10 : 1.035
+            let squeezeX: CGFloat = limit ? 0.90 : 0.96
+            let settle: Spring = .bouncy(duration: limit ? 0.5 : 0.4, extraBounce: limit ? 0.25 : 0.15)
+            KeyframeTrack(\.sy) {
+                SpringKeyframe(stretchY, duration: limit ? 0.12 : 0.09, spring: .snappy)
+                SpringKeyframe(1.0, duration: limit ? 0.55 : 0.4, spring: settle)
+            }
+            KeyframeTrack(\.sx) {
+                SpringKeyframe(squeezeX, duration: limit ? 0.12 : 0.09, spring: .snappy)
+                SpringKeyframe(1.0, duration: limit ? 0.55 : 0.4, spring: settle)
             }
         }
         .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
