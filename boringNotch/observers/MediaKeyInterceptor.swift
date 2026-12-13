@@ -45,7 +45,10 @@ final class MediaKeyInterceptor {
             return
         }
 
+        // Apple silicon built-in keyboards deliver brightness keys as keyDown/keyUp (keycodes 144/145)
         let mask = (1 << kSystemDefinedEventType.rawValue)
+            | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
         eventTap = CGEvent.tapCreate(
             tap: .cghidEventTap,
             place: .headInsertEventTap,
@@ -54,6 +57,13 @@ final class MediaKeyInterceptor {
             callback: { _, type, cgEvent, userInfo in
                 guard let userInfo else { return Unmanaged.passRetained(cgEvent) }
                 let interceptor = Unmanaged<MediaKeyInterceptor>.fromOpaque(userInfo).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    if let tap = interceptor.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    return Unmanaged.passRetained(cgEvent)
+                }
+                if type == .keyDown || type == .keyUp {
+                    return interceptor.handleBrightnessKeyEvent(event: cgEvent, type: type)
+                }
                 return interceptor.handleSystemDefined(event: cgEvent)
             },
             userInfo: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
@@ -97,6 +107,11 @@ final class MediaKeyInterceptor {
         guard let nx = NXKeyType(rawValue: keyCode) else {
                 return Unmanaged.passRetained(cgEvent)
             }
+        if (nx == .brightnessUp || nx == .brightnessDown),
+           Date().timeIntervalSince(lastBrightnessKeyEventAt) < 0.15 {
+            // Already handled via the keyDown path for this press
+            return nil
+        }
         // Inspect modifier flags to support option/shift/command behaviors
         let flags = nsEvent.modifierFlags
         let optionDown = flags.contains(.option)
@@ -277,6 +292,38 @@ final class MediaKeyInterceptor {
             }
             return nil
         }
+    }
+
+    private var lastBrightnessKeyEventAt: Date = .distantPast
+    private static let brightnessUpKeyCode: Int64 = 144
+    private static let brightnessDownKeyCode: Int64 = 145
+
+    /// Handles brightness keys that arrive as regular key events (Apple silicon MacBooks).
+    /// Option (+Shift for fine steps) or Command adjusts the keyboard backlight; plain adjusts the display.
+    private func handleBrightnessKeyEvent(event cgEvent: CGEvent, type: CGEventType) -> Unmanaged<CGEvent>? {
+        let keyCode = cgEvent.getIntegerValueField(.keyboardEventKeycode)
+        guard keyCode == Self.brightnessUpKeyCode || keyCode == Self.brightnessDownKeyCode else {
+            return Unmanaged.passRetained(cgEvent)
+        }
+        lastBrightnessKeyEventAt = Date()
+        guard type == .keyDown else { return nil }
+
+        let flags = cgEvent.flags
+        let optionDown = flags.contains(.maskAlternate)
+        let shiftDown = flags.contains(.maskShift)
+        let commandDown = flags.contains(.maskCommand)
+        let stepDivisor: Float = shiftDown ? 4.0 : 1.0
+        let sign: Float = keyCode == Self.brightnessUpKeyCode ? 1 : -1
+        let delta = sign * brightnessStep / stepDivisor
+
+        Task { @MainActor in
+            if optionDown || commandDown {
+                KeyboardBacklightManager.shared.setRelative(delta: delta)
+            } else {
+                BrightnessManager.shared.setRelative(delta: delta)
+            }
+        }
+        return nil
     }
 
     private func openSystemSettings(for key: NXKeyType) {
