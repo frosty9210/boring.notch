@@ -204,7 +204,14 @@ final class PillHUDController {
                 model.type = type
                 model.value = clamped
             }
-            model.visible = true
+            if !panel.isVisible {
+                // Only put the window on screen while the HUD is showing: an always-present window
+                // keeps the menu bar from auto-hiding in full-screen apps.
+                panel.orderFrontRegardless()
+                DispatchQueue.main.async { [weak self] in self?.model.visible = true }
+            } else {
+                model.visible = true
+            }
         } else if model.type != type {
             // Switching between volume / brightness / keyboard: crossfade the inside
             withAnimation(.smooth(duration: 0.35)) {
@@ -222,6 +229,9 @@ final class PillHUDController {
             try? await Task.sleep(for: .seconds(1.6))
             guard let self, !Task.isCancelled else { return }
             self.model.visible = false
+            try? await Task.sleep(for: .seconds(0.45))
+            guard !Task.isCancelled else { return }
+            self.panel?.orderOut(nil)
         }
     }
 
@@ -240,8 +250,6 @@ final class PillHUDController {
         let host = NSHostingView(rootView: PillHUDView(model: model))
         host.sizingOptions = []
         panel.contentView = host
-        // Keep the (invisible, click-through) panel on screen so showing never waits on the window server
-        panel.orderFrontRegardless()
         return panel
     }
 
