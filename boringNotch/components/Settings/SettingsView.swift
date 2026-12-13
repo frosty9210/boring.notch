@@ -510,6 +510,9 @@ struct HUD: View {
                 Text("General")
             }
             Section {
+                Defaults.Toggle(key: .verticalPillHUD) {
+                    Text("Vertical slider HUD at the side of the screen")
+                }
                 Picker("HUD style", selection: $inlineHUD) {
                     Text("Default")
                         .tag(false)

@@ -234,6 +234,10 @@ class BoringViewCoordinator: ObservableObject {
                 return
             }
         }
+        if status, Defaults[.verticalPillHUD], [.volume, .brightness, .backlight].contains(type) {
+            Task { @MainActor in PillHUDController.shared.show(type: type, value: value) }
+            return
+        }
         Task { @MainActor in
             withAnimation(.smooth) {
                 self.sneakPeek.show = status

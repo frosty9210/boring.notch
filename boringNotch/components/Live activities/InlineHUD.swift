@@ -5,6 +5,8 @@
 //  Created by Richard Kunkli on 14/09/2024.
 //
 
+import AppKit
+import CoreAudio
 import SwiftUI
 
 struct InlineHUD: View {
@@ -150,4 +152,144 @@ struct InlineHUD: View {
         .background(Color.black)
         .padding()
         .environmentObject(BoringViewModel())
+}
+
+// MARK: - Vertical pill HUD (floating slider at the side of the screen)
+
+
+@MainActor
+final class PillHUDModel: ObservableObject {
+    @Published var type: SneakContentType = .volume
+    @Published var value: CGFloat = 0
+    @Published var visible: Bool = false
+    @Published var outputDeviceName: String = ""
+}
+
+@MainActor
+final class PillHUDController {
+    static let shared = PillHUDController()
+
+    private let model = PillHUDModel()
+    private var panel: NSPanel?
+    private var hideTask: Task<Void, Never>?
+
+    static let pillSize = CGSize(width: 50, height: 210)
+    private static let panelSize = CGSize(width: 90, height: 250)
+
+    func show(type: SneakContentType, value: CGFloat) {
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        position(panel)
+
+        if type == .volume { model.outputDeviceName = Self.currentOutputDeviceName() }
+        let clamped = min(max(value, 0), 1)
+        if model.visible && model.type == type {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { model.value = clamped }
+        } else {
+            model.type = type
+            model.value = clamped
+            panel.orderFrontRegardless()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { model.visible = true }
+        }
+
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.22)) { self.model.visible = false }
+            try? await Task.sleep(for: .seconds(0.25))
+            guard !Task.isCancelled else { return }
+            self.panel?.orderOut(nil)
+        }
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: Self.panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .screenSaver
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = NSHostingView(rootView: PillHUDView(model: model))
+        return panel
+    }
+
+    private func position(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        guard let frame = screen?.visibleFrame else { return }
+        let origin = NSPoint(
+            x: frame.maxX - Self.panelSize.width - 12,
+            y: frame.midY - Self.panelSize.height / 2)
+        panel.setFrame(NSRect(origin: origin, size: Self.panelSize), display: false)
+    }
+
+    static func currentOutputDeviceName() -> String {
+        var deviceID = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr else { return "" }
+        var name: Unmanaged<CFString>?
+        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        address.mSelector = kAudioObjectPropertyName
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &name) == noErr,
+              let cf = name?.takeRetainedValue() else { return "" }
+        return cf as String
+    }
+}
+
+struct PillHUDView: View {
+    @ObservedObject var model: PillHUDModel
+
+    private var size: CGSize { PillHUDController.pillSize }
+
+    private var icon: String {
+        switch model.type {
+        case .brightness: return "sun.max.fill"
+        case .backlight: return "light.max"
+        default:
+            let device = model.outputDeviceName.lowercased()
+            if device.contains("airpods max") { return "airpodsmax" }
+            if device.contains("airpods pro") { return "airpodspro" }
+            if device.contains("airpods") { return "airpods" }
+            if model.value <= 0.001 { return "speaker.slash.fill" }
+            if model.value < 0.34 { return "speaker.wave.1.fill" }
+            if model.value < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        }
+    }
+
+    var body: some View {
+        let fillHeight = size.height * model.value
+        // Icon turns dark once the light fill reaches it
+        let iconOnFill = fillHeight > 34
+
+        ZStack(alignment: .bottom) {
+            Rectangle().fill(Color(white: 0.1))
+            Rectangle()
+                .fill(Color(white: 0.92))
+                .frame(height: fillHeight)
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(iconOnFill ? Color.black : Color.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(height: 22)
+                .padding(.bottom, 16)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .scaleEffect(model.visible ? 1 : 0.85, anchor: .center)
+        .opacity(model.visible ? 1 : 0)
+        .offset(x: model.visible ? 0 : 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
