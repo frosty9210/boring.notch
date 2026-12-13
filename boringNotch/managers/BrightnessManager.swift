@@ -27,17 +27,32 @@ final class BrightnessManager: ObservableObject {
 		}
 	}
 
+	private var localTarget: Float = 0
+	private var lastLocalChange: Date = .distantPast
+
 	@MainActor func setRelative(delta: Float) {
-		Task { @MainActor in
-			let starting = await client.currentScreenBrightness() ?? rawBrightness
-			let target = max(0, min(1, starting + delta))
-			let ok = await client.setScreenBrightness(target)
-			if ok {
-				publish(brightness: target, touchDate: true)
-			} else {
-				refresh()
+		// During rapid presses build on our own last target instead of re-reading hardware,
+		// so the level never jumps backwards while a previous write is still in flight.
+		if Date().timeIntervalSince(lastLocalChange) < 1.0 {
+			apply(base: localTarget, delta: delta)
+		} else {
+			lastLocalChange = Date()
+			localTarget = rawBrightness
+			Task { @MainActor in
+				let base = await client.currentScreenBrightness() ?? rawBrightness
+				apply(base: base, delta: delta)
 			}
-			BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .brightness, value: CGFloat(target))
+		}
+	}
+
+	@MainActor private func apply(base: Float, delta: Float) {
+		let target = max(0, min(1, base + delta))
+		localTarget = target
+		lastLocalChange = Date()
+		BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .brightness, value: CGFloat(target))
+		Task { @MainActor in
+			let ok = await client.setScreenBrightness(target)
+			if ok { publish(brightness: target, touchDate: true) } else { refresh() }
 		}
 	}
 
@@ -88,21 +103,32 @@ final class KeyboardBacklightManager: ObservableObject {
 		}
 	}
 
+	private var localTarget: Float = 0
+	private var lastLocalChange: Date = .distantPast
+
 	@MainActor func setRelative(delta: Float) {
-		Task { @MainActor in
-			let starting = await client.currentKeyboardBrightness() ?? rawBrightness
-			let target = max(0, min(1, starting + delta))
-			let ok = await client.setKeyboardBrightness(target)
-			if ok {
-				publish(brightness: target, touchDate: true)
-			} else {
-				refresh()
+		// During rapid presses build on our own last target instead of re-reading hardware,
+		// so the level never jumps backwards while a previous write is still in flight.
+		if Date().timeIntervalSince(lastLocalChange) < 1.0 {
+			apply(base: localTarget, delta: delta)
+		} else {
+			lastLocalChange = Date()
+			localTarget = rawBrightness
+			Task { @MainActor in
+				let base = await client.currentKeyboardBrightness() ?? rawBrightness
+				apply(base: base, delta: delta)
 			}
-			BoringViewCoordinator.shared.toggleSneakPeek(
-				status: true,
-				type: .backlight,
-				value: CGFloat(target)
-			)
+		}
+	}
+
+	@MainActor private func apply(base: Float, delta: Float) {
+		let target = max(0, min(1, base + delta))
+		localTarget = target
+		lastLocalChange = Date()
+		BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .backlight, value: CGFloat(target))
+		Task { @MainActor in
+			let ok = await client.setKeyboardBrightness(target)
+			if ok { publish(brightness: target, touchDate: true) } else { refresh() }
 		}
 	}
 

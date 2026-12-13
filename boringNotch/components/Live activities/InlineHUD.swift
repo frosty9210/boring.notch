@@ -174,7 +174,7 @@ final class PillHUDController {
     private var hideTask: Task<Void, Never>?
 
     static let pillSize = CGSize(width: 50, height: 210)
-    private static let panelSize = CGSize(width: 90, height: 250)
+    private static let panelSize = CGSize(width: 110, height: 280)
 
     func show(type: SneakContentType, value: CGFloat) {
         let panel = panel ?? makePanel()
@@ -183,23 +183,24 @@ final class PillHUDController {
 
         if type == .volume { model.outputDeviceName = Self.currentOutputDeviceName() }
         let clamped = min(max(value, 0), 1)
-        if model.visible && model.type == type {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { model.value = clamped }
+
+        if !model.visible || model.type != type {
+            // Snap the fill to the new value while hidden, then let the view spring in
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                model.type = type
+                model.value = clamped
+            }
+            model.visible = true
         } else {
-            model.type = type
             model.value = clamped
-            panel.orderFrontRegardless()
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { model.visible = true }
         }
 
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(1.6))
             guard let self, !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.22)) { self.model.visible = false }
-            try? await Task.sleep(for: .seconds(0.25))
-            guard !Task.isCancelled else { return }
-            self.panel?.orderOut(nil)
+            self.model.visible = false
         }
     }
 
@@ -213,8 +214,13 @@ final class PillHUDController {
         panel.hasShadow = false
         panel.level = .screenSaver
         panel.ignoresMouseEvents = true
+        panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: PillHUDView(model: model))
+        let host = NSHostingView(rootView: PillHUDView(model: model))
+        host.sizingOptions = []
+        panel.contentView = host
+        // Keep the (invisible, click-through) panel on screen so showing never waits on the window server
+        panel.orderFrontRegardless()
         return panel
     }
 
@@ -222,10 +228,11 @@ final class PillHUDController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
         guard let frame = screen?.visibleFrame else { return }
-        let origin = NSPoint(
-            x: frame.maxX - Self.panelSize.width - 12,
-            y: frame.midY - Self.panelSize.height / 2)
-        panel.setFrame(NSRect(origin: origin, size: Self.panelSize), display: false)
+        let rect = NSRect(
+            x: frame.maxX - Self.panelSize.width,
+            y: frame.midY - Self.panelSize.height / 2,
+            width: Self.panelSize.width, height: Self.panelSize.height)
+        if panel.frame != rect { panel.setFrame(rect, display: false) }
     }
 
     static func currentOutputDeviceName() -> String {
@@ -276,10 +283,13 @@ struct PillHUDView: View {
             Rectangle()
                 .fill(Color.white.opacity(0.9))
                 .frame(height: fillHeight)
+                .animation(.spring(response: 0.3, dampingFraction: 0.9), value: model.value)
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(iconOnFill ? Color.black : Color.white)
                 .contentTransition(.symbolEffect(.replace))
+                .animation(.smooth(duration: 0.2), value: iconOnFill)
+                .animation(.smooth(duration: 0.25), value: icon)
                 .frame(height: 22)
                 .padding(.bottom, 16)
         }
@@ -288,9 +298,13 @@ struct PillHUDView: View {
         .background(PillGlassBackground())
         .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-        .scaleEffect(model.visible ? 1 : 0.85, anchor: .center)
+        .scaleEffect(model.visible ? 1 : 0.88, anchor: .trailing)
+        .blur(radius: model.visible ? 0 : 6)
         .opacity(model.visible ? 1 : 0)
-        .offset(x: model.visible ? 0 : 20)
+        .offset(x: model.visible ? 0 : 14)
+        .animation(model.visible
+                   ? .spring(response: 0.42, dampingFraction: 0.78)
+                   : .smooth(duration: 0.32), value: model.visible)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
