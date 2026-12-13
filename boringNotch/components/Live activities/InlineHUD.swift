@@ -319,9 +319,7 @@ struct PillHUDView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .bottom)
             .id(model.type)
-            .transition(.asymmetric(
-                insertion: .opacity.combined(with: .scale(scale: 0.92)).combined(with: .blurReplace),
-                removal: .opacity.combined(with: .blurReplace)))
+            .transition(AnyTransition(.blurReplace).combined(with: .scale(scale: 0.92)))
         }
         .frame(width: size.width, height: size.height)
         .clipShape(Capsule(style: .continuous))
