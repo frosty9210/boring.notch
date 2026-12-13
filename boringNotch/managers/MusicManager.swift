@@ -77,6 +77,15 @@ class MusicManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // Fetch lyrics immediately when the lyrics setting is turned on mid-song
+        Defaults.publisher(.enableLyrics, options: [])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                guard let self, change.newValue else { return }
+                self.fetchLyricsIfAvailable(bundleIdentifier: self.bundleIdentifier, title: self.songTitle, artist: self.artistName)
+            }
+            .store(in: &cancellables)
+
         // Initialize deprecation check asynchronously
         Task { @MainActor in
             do {

@@ -22,7 +22,7 @@ struct MusicPlayerView: View {
             MusicControlsView().drawingGroup().compositingGroup()
             if Defaults[.enableLyrics] {
                 LyricsPanelView()
-                    .frame(width: 230)
+                    .frame(width: 260)
                     .padding(.leading, 6)
             }
         }
@@ -67,7 +67,7 @@ struct LyricsPanelView: View {
         } else if !musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ScrollView(showsIndicators: false) {
                 Text(musicManager.currentLyrics)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundColor(.white.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 30)
@@ -79,7 +79,7 @@ struct LyricsPanelView: View {
 
     private func placeholder(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 17, weight: .bold))
             .foregroundColor(.gray)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -87,11 +87,11 @@ struct LyricsPanelView: View {
     private func syncedList(activeIndex: Int) -> some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(musicManager.syncedLyrics.enumerated()), id: \.offset) { index, line in
                         let isActive = index == activeIndex
                         Text(line.text)
-                            .font(.system(size: isActive ? 16 : 14, weight: .bold))
+                            .font(.system(size: isActive ? 22 : 19, weight: .bold))
                             .foregroundColor(.white.opacity(isActive ? 1 : 0.35))
                             .blur(radius: isActive ? 0 : min(Double(abs(index - activeIndex)) * 0.6, 2))
                             .fixedSize(horizontal: false, vertical: true)
