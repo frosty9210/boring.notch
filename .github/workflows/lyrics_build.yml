@@ -25,6 +25,7 @@ jobs:
       - name: Zip app
         run: |
           cd build/Build/Products/Release
+          codesign --force --deep --sign - boringNotch.app
           ditto -c -k --keepParent boringNotch.app $GITHUB_WORKSPACE/boringNotch.zip
       - uses: actions/upload-artifact@v4
         with:
