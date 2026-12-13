@@ -272,9 +272,9 @@ struct PillHUDView: View {
         let iconOnFill = fillHeight > 34
 
         ZStack(alignment: .bottom) {
-            Rectangle().fill(Color(white: 0.1))
+            Rectangle().fill(Color.black.opacity(0.18))
             Rectangle()
-                .fill(Color(white: 0.92))
+                .fill(Color.white.opacity(0.9))
                 .frame(height: fillHeight)
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .semibold))
@@ -285,11 +285,31 @@ struct PillHUDView: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(Capsule(style: .continuous))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(PillGlassBackground())
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
         .scaleEffect(model.visible ? 1 : 0.85, anchor: .center)
         .opacity(model.visible ? 1 : 0)
         .offset(x: model.visible ? 0 : 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Liquid Glass on macOS 26+, frosted material on older systems.
+struct PillGlassBackground: View {
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: Capsule(style: .continuous))
+        } else {
+            fallback
+        }
+        #else
+        fallback
+        #endif
+    }
+
+    private var fallback: some View {
+        Capsule(style: .continuous).fill(.ultraThinMaterial)
     }
 }
