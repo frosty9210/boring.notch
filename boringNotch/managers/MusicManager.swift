@@ -352,6 +352,10 @@ class MusicManager: ObservableObject {
             Task { @MainActor in
                 self.isFetchingLyrics = true
                 self.currentLyrics = ""
+                self.syncedLyrics = []
+                await self.fetchLyricsFromWeb(title: title, artist: artist)
+                if !self.syncedLyrics.isEmpty { return }
+                self.isFetchingLyrics = true
                 do {
                     let script = """
                     tell application \"Music\"
@@ -382,14 +386,15 @@ class MusicManager: ObservableObject {
                         return
                     }
                 } catch {
-                    // fall through to web lookup
+                    // keep whatever the web lookup returned
                 }
-                await self.fetchLyricsFromWeb(title: title, artist: artist)
+                self.isFetchingLyrics = false
             }
         } else {
             Task { @MainActor in
                 self.isFetchingLyrics = true
                 self.currentLyrics = ""
+                self.syncedLyrics = []
                 await self.fetchLyricsFromWeb(title: title, artist: artist)
             }
         }
@@ -477,6 +482,17 @@ class MusicManager: ObservableObject {
             }
         }
         return result.sorted { $0.0 < $1.0 }
+    }
+
+    /// Index of the synced line that should be highlighted at `elapsed`.
+    func lyricIndex(at elapsed: Double) -> Int {
+        guard !syncedLyrics.isEmpty else { return 0 }
+        var low = 0, high = syncedLyrics.count - 1, idx = 0
+        while low <= high {
+            let mid = (low + high) / 2
+            if syncedLyrics[mid].time <= elapsed { idx = mid; low = mid + 1 } else { high = mid - 1 }
+        }
+        return idx
     }
 
     func lyricLine(at elapsed: Double) -> String {

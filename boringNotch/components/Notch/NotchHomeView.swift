@@ -20,6 +20,100 @@ struct MusicPlayerView: View {
         HStack {
             AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
             MusicControlsView().drawingGroup().compositingGroup()
+            if Defaults[.enableLyrics] {
+                LyricsPanelView()
+                    .frame(width: 230)
+                    .padding(.leading, 6)
+            }
+        }
+    }
+}
+
+// MARK: - Synced lyrics panel (Apple Music style)
+
+struct LyricsPanelView: View {
+    @ObservedObject var musicManager = MusicManager.shared
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.2)) { timeline in
+            let elapsed = currentElapsed(at: timeline.date)
+            content(elapsed: elapsed)
+        }
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.2),
+                    .init(color: .black, location: 0.75),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private func currentElapsed(at date: Date) -> Double {
+        guard musicManager.isPlaying else { return musicManager.elapsedTime }
+        let delta = date.timeIntervalSince(musicManager.timestampDate)
+        let progressed = musicManager.elapsedTime + delta * musicManager.playbackRate
+        return min(max(progressed, 0), musicManager.songDuration)
+    }
+
+    @ViewBuilder
+    private func content(elapsed: Double) -> some View {
+        if musicManager.isFetchingLyrics {
+            placeholder("Loading lyrics…")
+        } else if !musicManager.syncedLyrics.isEmpty {
+            syncedList(activeIndex: musicManager.lyricIndex(at: elapsed))
+        } else if !musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ScrollView(showsIndicators: false) {
+                Text(musicManager.currentLyrics)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 30)
+            }
+        } else {
+            placeholder("No lyrics found")
+        }
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(.gray)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func syncedList(activeIndex: Int) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(musicManager.syncedLyrics.enumerated()), id: \.offset) { index, line in
+                        let isActive = index == activeIndex
+                        Text(line.text)
+                            .font(.system(size: isActive ? 16 : 14, weight: .bold))
+                            .foregroundColor(.white.opacity(isActive ? 1 : 0.35))
+                            .blur(radius: isActive ? 0 : min(Double(abs(index - activeIndex)) * 0.6, 2))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .onTapGesture {
+                                MusicManager.shared.seek(to: line.time)
+                            }
+                            .id(index)
+                    }
+                }
+                .padding(.vertical, 60)
+                .animation(.easeInOut(duration: 0.3), value: activeIndex)
+            }
+            .onAppear { proxy.scrollTo(activeIndex, anchor: UnitPoint(x: 0, y: 0.35)) }
+            .onChange(of: activeIndex) { _, newIndex in
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                    proxy.scrollTo(newIndex, anchor: UnitPoint(x: 0, y: 0.35))
+                }
+            }
+            .onChange(of: musicManager.songTitle) { _, _ in
+                proxy.scrollTo(0, anchor: .top)
+            }
         }
     }
 }
@@ -197,39 +291,6 @@ struct MusicControlsView: View {
                 frameWidth: width
             )
             .fontWeight(.medium)
-            if Defaults[.enableLyrics] {
-                TimelineView(.animation(minimumInterval: 0.25)) { timeline in
-                    let currentElapsed: Double = {
-                        guard musicManager.isPlaying else { return musicManager.elapsedTime }
-                        let delta = timeline.date.timeIntervalSince(musicManager.timestampDate)
-                        let progressed = musicManager.elapsedTime + (delta * musicManager.playbackRate)
-                        return min(max(progressed, 0), musicManager.songDuration)
-                    }()
-                    let line: String = {
-                        if musicManager.isFetchingLyrics { return "Loading lyrics…" }
-                        if !musicManager.syncedLyrics.isEmpty {
-                            return musicManager.lyricLine(at: currentElapsed)
-                        }
-                        let trimmed = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return trimmed.isEmpty ? "No lyrics found" : trimmed.replacingOccurrences(of: "\n", with: " ")
-                    }()
-                    let isPersian = line.unicodeScalars.contains { scalar in
-                        let v = scalar.value
-                        return v >= 0x0600 && v <= 0x06FF
-                    }
-                    MarqueeText(
-                        .constant(line),
-                        font: .subheadline,
-                        nsFont: .subheadline,
-                        textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.7) : .gray,
-                        frameWidth: width
-                    )
-                    .font(isPersian ? .custom("Vazirmatn-Regular", size: NSFont.preferredFont(forTextStyle: .subheadline).pointSize) : .subheadline)
-                    .lineLimit(1)
-                    .opacity(musicManager.isPlaying ? 1 : 0)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
         }
     }
 
