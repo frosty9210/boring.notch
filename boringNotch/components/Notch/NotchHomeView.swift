@@ -134,7 +134,7 @@ struct AlbumArtView: View {
             ZStack(alignment: .bottomTrailing) {
                 artwork(cornerRadius: cornerRadius)
                     .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
-                    .overlay(glowOverlay(cornerRadius: cornerRadius))
+                    .background(glowOverlay(cornerRadius: cornerRadius))
                     .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 
                 appIconOverlay
