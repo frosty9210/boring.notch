@@ -389,9 +389,12 @@ class MusicManager: ObservableObject {
                     end tell
                     """
                     if let result = try await AppleScriptHelper.execute(script), let lyricsString = result.stringValue, !lyricsString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.currentLyrics = lyricsString.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let native = lyricsString.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // Lyrics typed into Music's Song Info can be in LRC format ([mm:ss.xx] line) for synced scrolling
+                        let parsed = self.parseLRC(native.replacingOccurrences(of: "\r", with: "\n"))
+                        self.syncedLyrics = parsed
+                        self.currentLyrics = parsed.isEmpty ? native : parsed.map(\.text).joined(separator: "\n")
                         self.isFetchingLyrics = false
-                        self.syncedLyrics = []
                         return
                     }
                 } catch {
@@ -471,7 +474,7 @@ class MusicManager: ObservableObject {
         lrc.split(separator: "\n").forEach { lineSub in
             let line = String(lineSub)
             // Match [mm:ss.xx] or [m:ss]
-            let pattern = #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,2}))?\]"#
+            let pattern = #"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]"#
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
             let nsLine = line as NSString
             if let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
@@ -481,8 +484,8 @@ class MusicManager: ObservableObject {
                 let centiStr = csRange.location != NSNotFound ? nsLine.substring(with: csRange) : "0"
                 let minutes = Double(minStr) ?? 0
                 let seconds = Double(secStr) ?? 0
-                let centis = Double(centiStr) ?? 0
-                let time = minutes * 60 + seconds + centis / 100.0
+                let fraction = Double("0." + centiStr) ?? 0
+                let time = minutes * 60 + seconds + fraction
                 let textStart = match.range.location + match.range.length
                 let text = nsLine.substring(from: textStart).trimmingCharacters(in: .whitespaces)
                 if !text.isEmpty {
