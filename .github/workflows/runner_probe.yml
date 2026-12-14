@@ -1,0 +1,15 @@
+name: "Runner probe"
+on:
+  push:
+    branches: [lyrics-panel]
+    paths: [".github/workflows/runner_probe.yml"]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-26, macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: uname -a
