@@ -176,7 +176,7 @@ final class PillHUDController {
     static let shared = PillHUDController()
 
     private let model = PillHUDModel()
-    private var panel: NSPanel?
+    private var panel: BoringNotchSkyLightWindow?
     private var hideTask: Task<Void, Never>?
 
     static let pillSize = CGSize(width: 50, height: 210)
@@ -235,25 +235,22 @@ final class PillHUDController {
         }
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(
+    private func makePanel() -> BoringNotchSkyLightWindow {
+        // Same window type as the notch: SkyLight-delegated so it draws above full-screen apps
+        let panel = BoringNotchSkyLightWindow(
             contentRect: NSRect(origin: .zero, size: Self.panelSize),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel, .utilityWindow, .hudWindow],
             backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.level = .screenSaver
         panel.ignoresMouseEvents = true
         panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let host = NSHostingView(rootView: PillHUDView(model: model))
         host.sizingOptions = []
         panel.contentView = host
+        panel.enableSkyLight()
         return panel
     }
 
-    private func position(_ panel: NSPanel) {
+    private func position(_ panel: NSWindow) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
         guard let frame = screen?.visibleFrame else { return }

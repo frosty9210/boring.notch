@@ -50,11 +50,29 @@ final class BrightnessManager: ObservableObject {
 		localTarget = target
 		lastLocalChange = Date()
 		BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .brightness, value: CGFloat(target))
-		Task { @MainActor in
-			let ok = await client.setScreenBrightness(target)
-			if ok { publish(brightness: target, touchDate: true) } else { refresh() }
+		// Fade the hardware level to the target instead of jumping (like macOS does)
+		let from = rampLevel ?? base
+		rampTask?.cancel()
+		rampTask = Task { @MainActor in
+			let steps = 14
+			let duration: Double = 0.26
+			for i in 1...steps {
+				if Task.isCancelled { return }
+				let p = Double(i) / Double(steps)
+				let eased = Float(1 - pow(1 - p, 3)) // ease-out cubic
+				let level = from + (target - from) * eased
+				self.rampLevel = level
+				_ = await client.setScreenBrightness(level)
+				try? await Task.sleep(for: .seconds(duration / Double(steps)))
+			}
+			self.rampLevel = nil
+			publish(brightness: target, touchDate: true)
 		}
 	}
+
+	private var rampTask: Task<Void, Never>?
+	/// Level currently being faded through, so a new press continues from where the fade is
+	private var rampLevel: Float?
 
 	func setAbsolute(value: Float) {
 		let clamped = max(0, min(1, value))
@@ -126,11 +144,29 @@ final class KeyboardBacklightManager: ObservableObject {
 		localTarget = target
 		lastLocalChange = Date()
 		BoringViewCoordinator.shared.toggleSneakPeek(status: true, type: .backlight, value: CGFloat(target))
-		Task { @MainActor in
-			let ok = await client.setKeyboardBrightness(target)
-			if ok { publish(brightness: target, touchDate: true) } else { refresh() }
+		// Fade the hardware level to the target instead of jumping (like macOS does)
+		let from = rampLevel ?? base
+		rampTask?.cancel()
+		rampTask = Task { @MainActor in
+			let steps = 14
+			let duration: Double = 0.26
+			for i in 1...steps {
+				if Task.isCancelled { return }
+				let p = Double(i) / Double(steps)
+				let eased = Float(1 - pow(1 - p, 3)) // ease-out cubic
+				let level = from + (target - from) * eased
+				self.rampLevel = level
+				_ = await client.setKeyboardBrightness(level)
+				try? await Task.sleep(for: .seconds(duration / Double(steps)))
+			}
+			self.rampLevel = nil
+			publish(brightness: target, touchDate: true)
 		}
 	}
+
+	private var rampTask: Task<Void, Never>?
+	/// Level currently being faded through, so a new press continues from where the fade is
+	private var rampLevel: Float?
 
 	func setAbsolute(value: Float) {
 		let clamped = max(0, min(1, value))
