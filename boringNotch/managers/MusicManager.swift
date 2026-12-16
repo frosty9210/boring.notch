@@ -649,7 +649,8 @@ class MusicManager: ObservableObject {
     }
 
     func nextTrack() {
-        Task {
+        Task { @MainActor in
+            if QueueManager.shared.handleNext() { return }
             await activeController?.nextTrack()
         }
     }

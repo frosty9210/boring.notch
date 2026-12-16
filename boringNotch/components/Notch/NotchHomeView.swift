@@ -14,16 +14,23 @@ import SwiftUI
 
 struct MusicPlayerView: View {
     @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var queue = QueueManager.shared
     let albumArtNamespace: Namespace.ID
 
     var body: some View {
         HStack {
             AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
             MusicControlsView().drawingGroup().compositingGroup()
-            if Defaults[.enableLyrics] {
+            if queue.showQueue && queue.isAppleMusic {
+                QueueListView()
+                    .frame(width: 260)
+                    .padding(.leading, 6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
+            } else if Defaults[.enableLyrics] {
                 LyricsPanelView()
                     .frame(width: 260)
                     .padding(.leading, 6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
             }
         }
     }
@@ -759,5 +766,335 @@ struct AlbumAmbientBackground: View {
             }
         }
         return result
+    }
+}
+
+// MARK: - Up Next queue (Apple Music)
+
+struct QueueTrack: Identifiable, Equatable {
+    let id: String        // Music persistent ID
+    let title: String
+    let artist: String
+    let duration: Double
+}
+
+/// Shows the upcoming tracks of the playlist/album Apple Music is playing from.
+/// Apple doesn't expose its real "Up Next" queue, so once the user reorders or removes
+/// tracks here, Boring Notch takes over advancing: it starts the next track from this
+/// list as the current one ends (and when the notch's Next button is pressed).
+@MainActor
+final class QueueManager: ObservableObject {
+    static let shared = QueueManager()
+
+    @Published var showQueue = false
+    @Published private(set) var tracks: [QueueTrack] = []
+    @Published private(set) var playlistName = ""
+    @Published private(set) var isCustom = false
+    @Published private(set) var isLoading = false
+
+    private var cancellables = Set<AnyCancellable>()
+    private var advanceTimer: Timer?
+    private var advancingTo: String?
+    private var advancingSince = Date.distantPast
+
+    var isAppleMusic: Bool {
+        MusicManager.shared.bundleIdentifier?.contains("com.apple.Music") ?? false
+    }
+
+    private init() {
+        MusicManager.shared.$songTitle
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.songChanged() }
+            .store(in: &cancellables)
+        advanceTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    // MARK: Actions
+
+    func toggle() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { showQueue.toggle() }
+        if showQueue && !isCustom { refresh() }
+    }
+
+    func move(from: Int, to: Int) {
+        guard tracks.indices.contains(from), tracks.indices.contains(to), from != to else { return }
+        tracks.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        isCustom = true
+    }
+
+    func remove(_ track: QueueTrack) {
+        tracks.removeAll { $0.id == track.id }
+        isCustom = true
+    }
+
+    func playNow(_ track: QueueTrack) {
+        tracks.removeAll { $0.id == track.id }
+        play(track)
+    }
+
+    func resetOrder() {
+        isCustom = false
+        refresh()
+    }
+
+    /// Called by the notch's Next button. Returns true if the custom queue handled it.
+    func handleNext() -> Bool {
+        guard isCustom, isAppleMusic, let next = tracks.first else { return false }
+        playNow(next)
+        return true
+    }
+
+    // MARK: Internals
+
+    private func songChanged() {
+        advancingTo = nil
+        guard isAppleMusic else { tracks = []; playlistName = ""; return }
+        if isCustom {
+            let mm = MusicManager.shared
+            if let i = tracks.prefix(3).firstIndex(where: { $0.title == mm.songTitle && $0.artist == mm.artistName }) {
+                tracks.remove(at: i)
+            }
+            if tracks.isEmpty { isCustom = false; refresh() }
+        } else {
+            refresh()
+        }
+    }
+
+    /// Starts our next track just before the current one ends, so the order is ours, gap-free.
+    private func tick() {
+        if advancingTo != nil, Date().timeIntervalSince(advancingSince) > 4 { advancingTo = nil }
+        guard isCustom, isAppleMusic, advancingTo == nil, let next = tracks.first else { return }
+        let mm = MusicManager.shared
+        guard mm.isPlaying, mm.songDuration > 5 else { return }
+        let elapsed = mm.elapsedTime + Date().timeIntervalSince(mm.timestampDate) * mm.playbackRate
+        if mm.songDuration - elapsed < 0.45 {
+            playNow(next)
+        }
+    }
+
+    private func play(_ track: QueueTrack) {
+        advancingTo = track.id
+        advancingSince = Date()
+        let id = track.id.filter { $0.isHexDigit }
+        let script = """
+        tell application "Music"
+            try
+                play (some track of current playlist whose persistent ID is "\(id)")
+            on error
+                play (some track of library playlist 1 whose persistent ID is "\(id)")
+            end try
+        end tell
+        """
+        Task { try? await AppleScriptHelper.execute(script) }
+    }
+
+    func refresh() {
+        guard isAppleMusic else { tracks = []; playlistName = ""; return }
+        isLoading = true
+        let script = """
+        tell application "Music"
+            if it is not running then return ""
+            try
+                set p to current playlist
+                set i to index of current track
+                set pname to name of p
+                set n to count of tracks of p
+            on error
+                return ""
+            end try
+            set sep to (ASCII character 31)
+            set rs to (ASCII character 30)
+            set out to pname
+            set lastIdx to i + 50
+            if lastIdx > n then set lastIdx to n
+            if i < n then
+                repeat with k from (i + 1) to lastIdx
+                    set t to track k of p
+                    set out to out & rs & (persistent ID of t) & sep & (name of t) & sep & (artist of t) & sep & ((duration of t) as text)
+                end repeat
+            end if
+            return out
+        end tell
+        """
+        Task { @MainActor in
+            defer { isLoading = false }
+            guard !isCustom else { return }
+            guard let raw = try? await AppleScriptHelper.execute(script)?.stringValue, !raw.isEmpty else {
+                tracks = []; playlistName = ""; return
+            }
+            let records = raw.components(separatedBy: "\u{1E}")
+            playlistName = records.first ?? ""
+            let parsed: [QueueTrack] = records.dropFirst().compactMap { rec in
+                let f = rec.components(separatedBy: "\u{1F}")
+                guard f.count >= 4 else { return nil }
+                let dur = Double(f[3].replacingOccurrences(of: ",", with: ".")) ?? 0
+                return QueueTrack(id: f[0], title: f[1], artist: f[2], duration: dur)
+            }
+            withAnimation(.smooth(duration: 0.25)) { tracks = parsed }
+        }
+    }
+}
+
+struct QueueListView: View {
+    @ObservedObject var queue = QueueManager.shared
+    @ObservedObject var musicManager = MusicManager.shared
+    @State private var draggingID: String?
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragStartIndex = 0
+    @State private var hoveredID: String?
+
+    static let rowHeight: CGFloat = 40
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            content
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Up Next")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                if !queue.playlistName.isEmpty {
+                    Text(queue.playlistName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            if queue.isCustom {
+                Button { queue.resetOrder() } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.7))
+                .help("Go back to Apple Music's order")
+                .transition(.opacity.combined(with: .scale))
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: queue.isCustom)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !queue.isAppleMusic {
+            placeholder("Up Next works with Apple Music")
+        } else if queue.tracks.isEmpty {
+            placeholder(queue.isLoading ? "Loading…" : "Nothing up next")
+        } else {
+            if musicManager.isShuffled && !queue.isCustom {
+                Text("Shuffle is on, so Apple may play these in a different order")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(2)
+            }
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(Array(queue.tracks.enumerated()), id: \.element.id) { index, track in
+                        row(track, index: index)
+                    }
+                }
+                .padding(.bottom, 8)
+                .coordinateSpace(name: "queueList")
+            }
+            .mask(
+                LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            )
+        }
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.gray)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private func row(_ track: QueueTrack, index: Int) -> some View {
+        let isDragging = draggingID == track.id
+        let isHovered = hoveredID == track.id
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(isHovered || isDragging ? 0.85 : 0.35))
+                .frame(width: 28, height: Self.rowHeight)
+                .contentShape(Rectangle())
+                .gesture(dragGesture(for: track))
+                .help("Drag to reorder")
+        }
+        .padding(.leading, 8)
+        .frame(height: Self.rowHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.white.opacity(isDragging ? 0.16 : (isHovered ? 0.07 : 0)))
+        )
+        .scaleEffect(isDragging ? 1.03 : 1)
+        .shadow(color: .black.opacity(isDragging ? 0.45 : 0), radius: 10, y: 4)
+        .offset(y: isDragging ? dragOffset : 0)
+        .zIndex(isDragging ? 1 : 0)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hoveredID = track.id } else if hoveredID == track.id { hoveredID = nil }
+        }
+        .onTapGesture(count: 2) { queue.playNow(track) }
+        .contextMenu {
+            Button("Play Now") { queue.playNow(track) }
+            Button("Play Next") {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { queue.move(from: index, to: 0) }
+            }
+            Divider()
+            Button("Remove from Up Next", role: .destructive) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { queue.remove(track) }
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragging)
+    }
+
+    private func dragGesture(for track: QueueTrack) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("queueList"))
+            .onChanged { value in
+                guard let current = queue.tracks.firstIndex(where: { $0.id == track.id }) else { return }
+                if draggingID != track.id {
+                    draggingID = track.id
+                    dragStartIndex = current
+                }
+                let steps = Int((value.translation.height / Self.rowHeight).rounded())
+                let target = max(0, min(queue.tracks.count - 1, dragStartIndex + steps))
+                if target != current {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        queue.move(from: current, to: target)
+                    }
+                }
+                dragOffset = value.translation.height - CGFloat(target - dragStartIndex) * Self.rowHeight
+            }
+            .onEnded { _ in
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) {
+                    draggingID = nil
+                    dragOffset = 0
+                }
+            }
     }
 }

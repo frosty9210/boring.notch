@@ -12,6 +12,7 @@ struct BoringHeader: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var queue = QueueManager.shared
     @StateObject var tvm = ShelfStateViewModel.shared
     var body: some View {
         HStack(spacing: 0) {
@@ -38,6 +39,21 @@ struct BoringHeader: View {
 
             HStack(spacing: 4) {
                 if vm.notchState == .open {
+                    if queue.isAppleMusic && coordinator.currentView == .home {
+                        Button(action: { queue.toggle() }) {
+                            Capsule()
+                                .fill(queue.showQueue ? Color.white : Color.black)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    Image(systemName: "list.bullet")
+                                        .foregroundColor(queue.showQueue ? .black : .white)
+                                        .imageScale(.medium)
+                                }
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("Up Next")
+                        .animation(.smooth(duration: 0.2), value: queue.showQueue)
+                    }
                     if Defaults[.showMirror] {
                         Button(action: {
                             vm.toggleCameraPreview()
