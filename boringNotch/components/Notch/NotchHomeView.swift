@@ -791,6 +791,8 @@ final class QueueManager: ObservableObject {
     @Published private(set) var playlistName = ""
     @Published private(set) var isCustom = false
     @Published private(set) var isLoading = false
+    /// Shown instead of the list when Music can't be read (e.g. Automation permission missing)
+    @Published private(set) var errorMessage: String?
 
     private var cancellables = Set<AnyCancellable>()
     private var advanceTimer: Timer?
@@ -922,9 +924,18 @@ final class QueueManager: ObservableObject {
         Task { @MainActor in
             defer { isLoading = false }
             guard !isCustom else { return }
-            guard let raw = try? await AppleScriptHelper.execute(script)?.stringValue, !raw.isEmpty else {
+            let raw: String
+            do {
+                raw = try await AppleScriptHelper.execute(script)?.stringValue ?? ""
+                errorMessage = nil
+            } catch {
+                let code = ((error as NSError).userInfo["NSAppleScriptErrorNumber"] as? Int) ?? 0
+                errorMessage = (code == -1743 || code == -1744)
+                    ? "Allow Boring Notch to control Music in System Settings → Privacy & Security → Automation"
+                    : "Couldn't read Music's queue (error \(code))"
                 tracks = []; playlistName = ""; return
             }
+            guard !raw.isEmpty else { tracks = []; playlistName = ""; return }
             let records = raw.components(separatedBy: "\u{1E}")
             playlistName = records.first ?? ""
             let parsed: [QueueTrack] = records.dropFirst().compactMap { rec in
@@ -989,6 +1000,8 @@ struct QueueListView: View {
     private var content: some View {
         if !queue.isAppleMusic {
             placeholder("Up Next works with Apple Music")
+        } else if let message = queue.errorMessage, queue.tracks.isEmpty {
+            placeholder(message)
         } else if queue.tracks.isEmpty {
             placeholder(queue.isLoading ? "Loading…" : "Nothing up next")
         } else {
