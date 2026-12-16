@@ -896,26 +896,44 @@ final class QueueManager: ObservableObject {
     func refresh() {
         guard isAppleMusic else { tracks = []; playlistName = ""; return }
         isLoading = true
+        // Read the whole playlist in bulk: per-track lookups fail for many file/uploaded tracks,
+        // and `index of current track` can be off by one, so locate the current song by ID.
         let script = """
         tell application "Music"
             if it is not running then return ""
             try
                 set p to current playlist
-                set i to index of current track
+                set cid to persistent ID of current track
                 set pname to name of p
-                set n to count of tracks of p
+                set ids to persistent ID of every track of p
+                set ns to name of every track of p
+                set ars to artist of every track of p
+                set dus to duration of every track of p
             on error
                 return ""
             end try
+            set n to count of ids
+            set pos to 0
+            repeat with k from 1 to n
+                if item k of ids is cid then
+                    set pos to k
+                    exit repeat
+                end if
+            end repeat
             set sep to (ASCII character 31)
             set rs to (ASCII character 30)
             set out to pname
-            set lastIdx to i + 50
+            set lastIdx to pos + 50
             if lastIdx > n then set lastIdx to n
-            if i < n then
-                repeat with k from (i + 1) to lastIdx
-                    set t to track k of p
-                    set out to out & rs & (persistent ID of t) & sep & (name of t) & sep & (artist of t) & sep & ((duration of t) as text)
+            if pos < n then
+                repeat with k from (pos + 1) to lastIdx
+                    set a to item k of ars
+                    if a is missing value then set a to ""
+                    set nm to item k of ns
+                    if nm is missing value then set nm to ""
+                    set d to item k of dus
+                    if d is missing value then set d to 0
+                    set out to out & rs & (item k of ids) & sep & nm & sep & a & sep & (d as text)
                 end repeat
             end if
             return out
