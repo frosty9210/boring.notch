@@ -772,16 +772,18 @@ struct AlbumAmbientBackground: View {
 // MARK: - Up Next queue (Apple Music)
 
 struct QueueTrack: Identifiable, Equatable {
-    let id: String        // Music persistent ID
+    let id: String        // Music persistent ID (playlist mode) or title␟subtitle#n (live mode)
     let title: String
     let artist: String
     let duration: Double
+    var key: String = ""  // title␟subtitle as shown in Music's Playing Next (live mode)
 }
 
-/// Shows the upcoming tracks of the playlist/album Apple Music is playing from.
-/// Apple doesn't expose its real "Up Next" queue, so once the user reorders or removes
-/// tracks here, Boring Notch takes over advancing: it starts the next track from this
-/// list as the current one ends (and when the notch's Next button is pressed).
+/// Up Next for Apple Music.
+/// Live mode: reads Music's real "Playing Next" list from its window (Accessibility, via the
+/// unsandboxed helper) and changes Music's own queue with its Play Next / Remove from Queue
+/// commands. Fallback (Music's window or Playing Next panel unavailable): shows the rest of the
+/// playlist being played, and once reordered Boring Notch advances through that order itself.
 @MainActor
 final class QueueManager: ObservableObject {
     static let shared = QueueManager()
@@ -791,13 +793,21 @@ final class QueueManager: ObservableObject {
     @Published private(set) var playlistName = ""
     @Published private(set) var isCustom = false
     @Published private(set) var isLoading = false
+    /// True when the list is Music's real queue
+    @Published private(set) var isLive = false
+    /// True while Boring Notch is applying a change to Music's queue
+    @Published private(set) var isSyncing = false
     /// Shown instead of the list when Music can't be read (e.g. Automation permission missing)
     @Published private(set) var errorMessage: String?
+    var isDragging = false
 
+    private var syncedKeys: [String] = []
     private var cancellables = Set<AnyCancellable>()
     private var advanceTimer: Timer?
+    private var pollTimer: Timer?
     private var advancingTo: String?
     private var advancingSince = Date.distantPast
+    private var refreshInFlight = false
 
     var isAppleMusic: Bool {
         MusicManager.shared.bundleIdentifier?.contains("com.apple.Music") ?? false
@@ -812,6 +822,13 @@ final class QueueManager: ObservableObject {
         advanceTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        // Keep the list in step with changes made in Music while the panel is open.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.showQueue, !self.isSyncing, !self.isDragging, !self.isCustom else { return }
+                self.refresh()
+            }
+        }
     }
 
     // MARK: Actions
@@ -821,18 +838,53 @@ final class QueueManager: ObservableObject {
         if showQueue && !isCustom { refresh() }
     }
 
+    /// Visual move (during a drag). Call `commitOrder()` when the drag ends.
     func move(from: Int, to: Int) {
         guard tracks.indices.contains(from), tracks.indices.contains(to), from != to else { return }
         tracks.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-        isCustom = true
+        if !isLive { isCustom = true }
+    }
+
+    /// Applies the current on-screen order to Music's real queue.
+    func commitOrder() {
+        guard isLive else { return }
+        let keys = tracks.map(\.key)
+        guard keys != syncedKeys else { return }
+        // Only the front part that changed needs to be re-queued (Play Next inserts at the top).
+        var last = 0
+        for i in keys.indices where i >= syncedKeys.count || keys[i] != syncedKeys[i] { last = i }
+        let prefix = Array(keys[0...last])
+        sync { await XPCHelperClient.shared.musicUpNextReorder(keys: prefix, currentTitle: $0) }
     }
 
     func remove(_ track: QueueTrack) {
-        tracks.removeAll { $0.id == track.id }
-        isCustom = true
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { tracks.removeAll { $0.id == track.id } }
+        if isLive {
+            sync { await XPCHelperClient.shared.musicUpNextRemove(key: track.key, currentTitle: $0) }
+        } else {
+            isCustom = true
+        }
+    }
+
+    func playNext(_ track: QueueTrack) {
+        guard let i = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { move(from: i, to: 0) }
+        commitOrder()
     }
 
     func playNow(_ track: QueueTrack) {
+        if isLive {
+            let first = tracks.first?.key == track.key
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { tracks.removeAll { $0.id == track.id } }
+            sync { current in
+                if !first {
+                    guard await XPCHelperClient.shared.musicUpNextReorder(keys: [track.key], currentTitle: current) else { return false }
+                }
+                _ = try? await AppleScriptHelper.execute("tell application \"Music\" to next track")
+                return true
+            }
+            return
+        }
         tracks.removeAll { $0.id == track.id }
         play(track)
     }
@@ -842,14 +894,24 @@ final class QueueManager: ObservableObject {
         refresh()
     }
 
-    /// Called by the notch's Next button. Returns true if the custom queue handled it.
+    /// Called by the notch's Next button. Returns true if the custom (fallback) queue handled it.
     func handleNext() -> Bool {
-        guard isCustom, isAppleMusic, let next = tracks.first else { return false }
+        guard isCustom, !isLive, isAppleMusic, let next = tracks.first else { return false }
         playNow(next)
         return true
     }
 
     // MARK: Internals
+
+    private func sync(_ work: @escaping (String) async -> Bool) {
+        isSyncing = true
+        let current = MusicManager.shared.songTitle
+        Task { @MainActor in
+            _ = await work(current)
+            isSyncing = false
+            refresh()
+        }
+    }
 
     private func songChanged() {
         advancingTo = nil
@@ -860,15 +922,20 @@ final class QueueManager: ObservableObject {
                 tracks.remove(at: i)
             }
             if tracks.isEmpty { isCustom = false; refresh() }
-        } else {
+        } else if !isSyncing {
+            // Music updates its Playing Next list a moment after the song changes.
             refresh()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, !self.isSyncing, !self.isCustom else { return }
+                self.refresh()
+            }
         }
     }
 
-    /// Starts our next track just before the current one ends, so the order is ours, gap-free.
+    /// Fallback mode: starts our next track just before the current one ends.
     private func tick() {
         if advancingTo != nil, Date().timeIntervalSince(advancingSince) > 4 { advancingTo = nil }
-        guard isCustom, isAppleMusic, advancingTo == nil, let next = tracks.first else { return }
+        guard isCustom, !isLive, isAppleMusic, advancingTo == nil, let next = tracks.first else { return }
         let mm = MusicManager.shared
         guard mm.isPlaying, mm.songDuration > 5 else { return }
         let elapsed = mm.elapsedTime + Date().timeIntervalSince(mm.timestampDate) * mm.playbackRate
@@ -895,6 +962,38 @@ final class QueueManager: ObservableObject {
 
     func refresh() {
         guard isAppleMusic else { tracks = []; playlistName = ""; return }
+        guard !isCustom, !refreshInFlight else { return }
+        refreshInFlight = true
+        if tracks.isEmpty { isLoading = true }
+        let current = MusicManager.shared.songTitle
+        Task { @MainActor in
+            let live = await XPCHelperClient.shared.musicUpNext(currentTitle: current, limit: 50)
+            refreshInFlight = false
+            guard !isSyncing, !isDragging, !isCustom else { isLoading = false; return }
+            guard let live else { refreshFromPlaylist(); return }
+            let records = live.components(separatedBy: "\u{1E}")
+            var seen: [String: Int] = [:]
+            let parsed: [QueueTrack] = records.dropFirst().compactMap { rec in
+                let f = rec.components(separatedBy: "\u{1F}")
+                guard f.count >= 2, !f[0].isEmpty else { return nil }
+                let key = f[0] + "\u{1F}" + f[1]
+                let n = seen[key, default: 0]; seen[key] = n + 1
+                let artist = f[1].components(separatedBy: " — ").first ?? f[1]
+                return QueueTrack(id: "\(key)#\(n)", title: f[0], artist: artist, duration: 0, key: key)
+            }
+            isLoading = false
+            errorMessage = nil
+            isLive = true
+            playlistName = records.first ?? ""
+            syncedKeys = parsed.map(\.key)
+            if parsed.map(\.id) != tracks.map(\.id) {
+                withAnimation(.smooth(duration: 0.25)) { tracks = parsed }
+            }
+        }
+    }
+
+    private func refreshFromPlaylist() {
+        isLive = false
         isLoading = true
         // Read the whole playlist in bulk: per-track lookups fail for many file/uploaded tracks,
         // and `index of current track` can be off by one, so locate the current song by ID.
@@ -998,6 +1097,14 @@ struct QueueListView: View {
                 }
             }
             Spacer()
+            if queue.isSyncing {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                    .frame(width: 24, height: 24)
+                    .help("Updating Apple Music's queue…")
+                    .transition(.opacity)
+            }
             if queue.isCustom {
                 Button { queue.resetOrder() } label: {
                     Image(systemName: "arrow.counterclockwise")
@@ -1012,6 +1119,7 @@ struct QueueListView: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: queue.isCustom)
+        .animation(.smooth(duration: 0.25), value: queue.isSyncing)
     }
 
     @ViewBuilder
@@ -1023,8 +1131,10 @@ struct QueueListView: View {
         } else if queue.tracks.isEmpty {
             placeholder(queue.isLoading ? "Loading…" : "Nothing up next")
         } else {
-            if musicManager.isShuffled && !queue.isCustom {
-                Text("Shuffle is on, so Apple may play these in a different order")
+            if !queue.isLive {
+                Text(musicManager.isShuffled && !queue.isCustom
+                     ? "Shuffle is on, so Apple may play these in a different order. Open Playing Next in Music to see the exact queue"
+                     : "Open Playing Next in Music to see the exact queue")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(2)
@@ -1094,7 +1204,7 @@ struct QueueListView: View {
         .contextMenu {
             Button("Play Now") { queue.playNow(track) }
             Button("Play Next") {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { queue.move(from: index, to: 0) }
+                queue.playNext(track)
             }
             Divider()
             Button("Remove from Up Next", role: .destructive) {
@@ -1109,6 +1219,7 @@ struct QueueListView: View {
             .onChanged { value in
                 guard let current = queue.tracks.firstIndex(where: { $0.id == track.id }) else { return }
                 if draggingID != track.id {
+                    queue.isDragging = true
                     draggingID = track.id
                     dragStartIndex = current
                 }
@@ -1126,6 +1237,8 @@ struct QueueListView: View {
                     draggingID = nil
                     dragOffset = 0
                 }
+                queue.isDragging = false
+                queue.commitOrder()
             }
     }
 }

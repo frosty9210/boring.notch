@@ -215,10 +215,38 @@ final class XPCHelperClient {
             return false
         }
     }
+
+    // MARK: - Apple Music Playing Next
+
+    nonisolated func musicUpNext(currentTitle: String, limit: Int) async -> String? {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.musicUpNext(currentTitle, limit: limit) { continuation.resume(returning: $0) }
+            }
+        } catch { return nil }
+    }
+
+    nonisolated func musicUpNextReorder(keys: [String], currentTitle: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.musicUpNextReorder(keys, currentTitle: currentTitle) { continuation.resume(returning: $0) }
+            }
+        } catch { return false }
+    }
+
+    nonisolated func musicUpNextRemove(key: String, currentTitle: String) async -> Bool {
+        do {
+            let service = await MainActor.run { ensureRemoteService() }
+            return try await service.withContinuation { service, continuation in
+                service.musicUpNextRemove(key, currentTitle: currentTitle) { continuation.resume(returning: $0) }
+            }
+        } catch { return false }
+    }
 }
 
 extension Notification.Name {
     static let accessibilityAuthorizationChanged = Notification.Name("accessibilityAuthorizationChanged")
+
 }
-
-

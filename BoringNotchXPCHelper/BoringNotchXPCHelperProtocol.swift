@@ -20,6 +20,10 @@ import Foundation
     func isScreenBrightnessAvailable(with reply: @escaping (Bool) -> Void)
     func currentScreenBrightness(with reply: @escaping (NSNumber?) -> Void)
     func setScreenBrightness(_ value: Float, with reply: @escaping (Bool) -> Void)
+    // Apple Music "Playing Next" (read from Music's window via Accessibility)
+    func musicUpNext(_ currentTitle: String, limit: Int, with reply: @escaping (String?) -> Void)
+    func musicUpNextReorder(_ keys: [String], currentTitle: String, with reply: @escaping (Bool) -> Void)
+    func musicUpNextRemove(_ key: String, currentTitle: String, with reply: @escaping (Bool) -> Void)
 }
 
 /*
